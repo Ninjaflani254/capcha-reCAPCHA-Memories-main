@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Add photos to CAPCHA RECAPCHA MEMORIES</title>
+<style>
+body{margin:0;background:#080b12;color:#f0e9da;font:17px/1.55 system-ui,sans-serif}
+main{max-width:640px;margin:auto;padding:56px 22px 80px}
+h1{font-size:34px;line-height:1.1;margin:0 0 12px}h2{font-size:19px;margin:0 0 4px}
+p{margin:0 0 14px;color:#c9c2b3}section{border-top:1px solid #ffffff26;padding:22px 0}
+button,select{font:600 16px system-ui,sans-serif;border-radius:99px;padding:12px 22px;min-height:48px;border:1px solid #f0e9da;background:none;color:#f0e9da;cursor:pointer}
+select option{color:#111}#go{background:#f0e9da;color:#080b12}button:disabled{opacity:.4;cursor:default}
+:focus-visible{outline:3px solid #e0a85a;outline-offset:3px}
+.got{color:#e0a85a;margin:10px 0 0;min-height:1.5em;overflow-wrap:anywhere}progress{width:100%;height:12px;accent-color:#e0a85a}
+label{display:block;margin:0 0 14px;color:#f0e9da}input{width:20px;height:20px;vertical-align:-4px;accent-color:#e0a85a}
+</style></head><body><main>
+<h1>Add photos to the gallery</h1>
+<p>Pick your website folder and your photos. Each photo is shrunk for the web and added to the gallery. Your originals aren’t changed, nothing is sent online, and photos already added are skipped.</p>
+<p id="no" hidden style="color:#ffb3a0">This page needs Chrome or Edge on a computer. Please open it there.</p>
+<section><h2>1. Your website folder</h2><p>The folder that holds capcha-recapcha-memories.html.</p><button id="site">Choose website folder</button><p class="got" id="siteT"></p></section>
+<section><h2>2. Your photos</h2><p>Choose the folder with your photos. Folders inside it are included. A folder named after a category, like Weddings, goes into that category.</p><button id="pics">Choose photos folder</button><p class="got" id="picsT"></p></section>
+<section><h2>3. Everything else goes under</h2><p>The category for photos that aren’t in a category folder.</p><select id="cat" aria-label="Category"></select></section>
+<section><label><input type="checkbox" id="mine"> I took these photos, or have permission to show them.</label>
+<button id="go" disabled>Add photos</button> <button id="stop" hidden>Stop</button>
+<p class="got" id="msg" role="status"></p><progress id="bar" max="1" value="0" hidden></progress></section>
+</main><script>
+const C=['Weddings','Celebrations','Birthdays','Events','Portraits','Lifestyle','Travel','Special Moments'];
+const $=i=>document.getElementById(i);C.forEach(c=>$('cat').add(new Option(c,c)));$('cat').value='Events';
+let site,file,pics,found=[],stop=false,busy=false;
+const RE=/(<script type="application\/json" id="gallery-list">)([\s\S]*?)(<\/script>)/;
+const ready=()=>$('go').disabled=busy||!(file&&found.length&&$('mine').checked);
+$('mine').onchange=ready;
+if(!window.showDirectoryPicker){$('no').hidden=false;$('site').disabled=$('pics').disabled=true}
+$('site').onclick=async()=>{let d;try{d=await showDirectoryPicker({id:'site',mode:'readwrite'})}catch{return}
+  file=null;for await(const h of d.values())if(h.kind==='file'&&/\.html?$/i.test(h.name)&&h.name!=='add-photos.html'&&RE.test(await(await h.getFile()).text())){file=h;break}
+  site=d;$('siteT').textContent=file?'Found '+file.name:'I can’t find the website in that folder. Choose the folder that holds capcha-recapcha-memories.html.';ready()};
+async function walk(d,cat,own){for await(const h of d.values()){
+  if(h.kind==='directory'){if(own&&await h.isSameEntry(own))continue;await walk(h,C.find(c=>c.toLowerCase()===h.name.trim().toLowerCase())||cat,own)}
+  else if(/\.(jpe?g|png|webp|avif)$/i.test(h.name))found.push([h,cat]);else if(/\.(heic|heif|cr2|cr3|nef|arw|dng|tiff?)$/i.test(h.name))found.skip++}}
+$('pics').onclick=async()=>{let d;try{d=await showDirectoryPicker({id:'pics',mode:'read'})}catch{return}
+  $('picsT').textContent='Looking…';found=[];found.skip=0;let own;try{own=site&&await site.getDirectoryHandle('photos')}catch{}
+  await walk(d,C.find(c=>c.toLowerCase()===d.name.trim().toLowerCase())||'',own);
+  $('picsT').textContent=found.length.toLocaleString()+' photos found.'+(found.skip?' '+found.skip.toLocaleString()+' HEIC, RAW or TIFF files can’t be used. Save them as JPG first.':'');ready()};
+const hash=t=>{let a=5381,b=52711;for(let i=0;i<t.length;i++){const c=t.charCodeAt(i);a=a*33^c;b=b*31^c}return(a>>>0).toString(36)+(b>>>0).toString(36)};
+const title=n=>{n=n.replace(/\.[^.]+$/,'').replace(/[_-]+/g,' ').trim();return/\d{3,}|^(img|dsc|image|photo|whatsapp|screenshot)/i.test(n)?'':n.slice(0,60)};
+async function save(list){const t=await(await file.getFile()).text(),j=JSON.stringify(list).replace(/</g,'\\u003c');
+  if(!RE.test(t))throw Error('website file changed');const w=await file.createWritable();await w.write(t.replace(RE,(_,a,b,c)=>a+j+c));await w.close()}
+$('stop').onclick=()=>{stop=true;$('msg').textContent='Stopping…'};
+$('go').onclick=async()=>{busy=true;stop=false;ready();$('stop').hidden=$('bar').hidden=false;$('site').disabled=$('pics').disabled=true;
+  let done=0,add=0,dup=0,bad=0,since=0,err='';try{
+  const list=JSON.parse(RE.exec(await(await file.getFile()).text())[2]||'[]'),have=new Set(list.map(e=>e[0])),dir=await site.getDirectoryHandle('photos',{create:true}),def=$('cat').value;
+  let next=0,saving=Promise.resolve();
+  const work=async()=>{while(next<found.length&&!stop&&!err){const[h,c]=found[next++];try{
+    const f=await h.getFile(),id='p-'+hash(f.name+'|'+f.size+'|'+f.lastModified);
+    if(have.has(id))dup++;else{have.add(id);let b;try{b=await createImageBitmap(f)}catch{have.delete(id);bad++;continue}
+      let dim;for(const s of[1600,960,480]){const k=Math.min(1,s/Math.max(b.width,b.height*.75)),w=Math.max(1,Math.round(b.width*k)),q=Math.max(1,Math.round(b.height*k));dim??=[w,q];
+        const o=new OffscreenCanvas(w,q),x=o.getContext('2d');x.imageSmoothingQuality='high';x.drawImage(b,0,0,w,q);
+        const z=await(await dir.getFileHandle(id+'-'+s+'.webp',{create:true})).createWritable();await z.write(await o.convertToBlob({type:'image/webp',quality:.8}));await z.close()}
+      b.close();list.push([id,c||def,...dim,title(f.name)]);add++;
+      if(++since>=500){since=0;await(saving=saving.then(()=>save(list)))}}
+    }catch(e){err=e.name==='QuotaExceededError'?'Your disk is full.':'Could not write to the website folder ('+e.message+').'}
+    finally{done++;$('bar').value=done/found.length;if(!stop&&!err)$('msg').textContent=done.toLocaleString()+' of '+found.length.toLocaleString()}}};
+  await Promise.all([1,2,3,4].map(work));await saving;if(add)await save(list)}catch(e){err=err||'Something went wrong: '+e.message}
+  $('msg').textContent=(err?err+' ':stop?'Stopped. Run it again to carry on. ':'Done. ')+add.toLocaleString()+' added.'+(dup?' '+dup.toLocaleString()+' were already there.':'')+(bad?' '+bad.toLocaleString()+' couldn’t be read.':'');
+  busy=false;$('stop').hidden=true;$('site').disabled=$('pics').disabled=false;ready()};
+</script></body></html>
